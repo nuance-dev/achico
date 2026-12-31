@@ -13,7 +13,7 @@ A lightweight, native macOS app that intelligently compresses files while mainta
 - **PDFs**: Smart compression while preserving readability
 - **Images**: Support for JPEG, PNG, HEIC, TIFF, GIF, BMP, WebP, SVG, RAW, and ICO
 - **Videos**: MP4, MOV, AVI, and other common formats
-- **Audio**: M4V, WAV, MP3, AIFF
+- **Audio**: M4A, WAV, MP3, AIFF
 - **File Resizing**: Optionally resize images and videos while compressing
 
 ### Core Features
@@ -29,7 +29,7 @@ A lightweight, native macOS app that intelligently compresses files while mainta
 - **Quality Control**: Adjust compression levels to balance size and quality
 - **Size Limits**: Set maximum dimensions for images and videos
 - **Format Conversion**: Automatic conversion of less efficient formats
-- **Metadata Handling**: Option to preserve or strip metadata
+- **Copy export**: Save individual results or just the smaller files in a batch
 
 ![compression-demo](https://github.com/user-attachments/assets/e494937d-7e52-4d6c-9046-d6b0d577c67e)
 
@@ -39,13 +39,14 @@ Download from the [releases](https://github.com/nuance-dev/Achico/releases/) pag
 
 ## ⚡️ How it Works
 
-1. Drop or select your files
-2. Adjust compression settings (optional)
-3. Watch the magic happen
-4. Get your compressed files
-5. That's it!
-6. Update: you can now resize your images and videos
-7. Update: you can now drop multiple files
+1. Drop files anywhere in the list or press **⌘O**. Achico processes up to two files at a time. Add more files while it works.
+2. Open **Options** before adding files or after processing finishes. Adjust JPEG output quality or set a maximum edge length for raster images and videos. Recompressing uses the originals and keeps exported copies.
+3. An **Estimated** row uses an audio or video encoder estimate when available. Completed rows show measured sizes and the encoded format. The summary compares only files that got smaller.
+4. Press **⌘S** to save the remaining smaller copies. Batch saves number duplicate names. Use the save button on a row to choose a filename or keep a larger conversion. Existing files stay in place.
+5. Reveal saved copies in Finder or clear the list from the toolbar menu. Removing a row discards only its temporary files.
+
+Keep originals for editing. Conversions can change format and metadata. PDF compression uses the macOS Reduce File Size filter on embedded images. It can reduce image resolution. Achico checks page size, rotation and annotation counts before offering a copy and skips encrypted PDFs.
+
    ![42630](https://github.com/user-attachments/assets/6def2137-fd12-4f7d-b59a-4476ae506331)
 
 ## 🛠 Technical Details
@@ -59,9 +60,12 @@ Download from the [releases](https://github.com/nuance-dev/Achico/releases/) pag
 - Clean, modern interface following Apple's design guidelines
 - Parallel processing for better performance
 
+### Checks
+
+Run `Tests/check.sh` with Swift 6 to parse the app and exercise the queue and copy logic. On macOS the same command also checks PDF compression, page geometry, color, transparency, text, links and safe exports using generated documents. On a Mac with Xcode 16 or later, build the app in Xcode and run `Tests/capture.sh` for an additional TIFF conversion and light/dark snapshot check with generated files.
+
 ## 🔮 Features Coming Soon
 
-- Batch processing
 - Folder monitoring
 - Quick Look integration
 - Custom presets for different use cases

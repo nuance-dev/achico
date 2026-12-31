@@ -5,7 +5,7 @@ import AppKit
 class CacheManager {
     static let shared = CacheManager()
     
-    private let cacheDirectory: URL
+    let cacheDirectory: URL
     private let maxCacheAge: TimeInterval = 24 * 60 * 60 // 24 hours
     
     private init() {
@@ -21,20 +21,6 @@ class CacheManager {
         // Setup automatic cleanup
         setupAutomaticCleanup()
     }
-    
-    func createTemporaryURL(for filename: String) throws -> URL {
-           // Clean the filename
-           let cleanFilename = filename.components(separatedBy: "_").last ?? filename
-           let tempFilename = "\(UUID().uuidString).\(cleanFilename)"
-           let fileURL = cacheDirectory.appendingPathComponent(tempFilename)
-           
-           // Check if file already exists and remove it
-           if FileManager.default.fileExists(atPath: fileURL.path) {
-               try FileManager.default.removeItem(at: fileURL)
-           }
-           
-           return fileURL
-       }
     
     func cleanupOldFiles() {
         let fileManager = FileManager.default
@@ -57,7 +43,7 @@ class CacheManager {
                     try fileManager.removeItem(at: fileURL)
                 }
             } catch {
-                print("Error cleaning up file at \(fileURL): \(error)")
+                continue
             }
         }
     }

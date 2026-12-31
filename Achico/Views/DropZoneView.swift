@@ -1,65 +1,28 @@
 import SwiftUI
 
 struct DropZoneView: View {
-    @Binding var isDragging: Bool
-    @Binding var shouldResize: Bool
-    @Binding var maxDimension: String
-    let onTap: () -> Void
-    
+    let targeted: Bool
+    let choose: () -> Void
+
     var body: some View {
-        Button(action: onTap) {
-            ZStack(alignment: .bottom) {
-                // Main drop zone content - centered
-                VStack(spacing: 12) {
-                    Image(systemName: "doc.circle")
-                        .font(.system(size: 32))
-                        .foregroundColor(.secondary)
-                    
-                    Text("Drop your file here")
-                        .font(.system(size: 14))
-                        .foregroundColor(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                
-                // Resize controls - bottom aligned
-                HStack(spacing: 12) {
-                    Toggle("Resize", isOn: $shouldResize)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                    
-                    Text("Resize")
-                        .font(.system(size: 13))
-                        .foregroundColor(.secondary)
-                    
-                    if shouldResize {
-                        TextField("px", text: $maxDimension)
-                            .frame(width: 60)
-                            .textFieldStyle(RoundedBorderTextFieldStyle())
-                            .font(.system(size: 13))
-                            .multilineTextAlignment(.trailing)
-                        
-                        Text("px")
-                            .font(.system(size: 13))
-                            .foregroundColor(.secondary)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: 20)
-                        .fill(Color(NSColor.controlBackgroundColor).opacity(0.5))
-                )
-                .padding(.bottom, 24)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(isDragging ? Color.accentColor : Color.secondary.opacity(0.2),
-                                style: StrokeStyle(lineWidth: 1))
-                    .background(Color.clear)
-            )
-            .padding()
+        VStack(spacing: 0) {
+            Image(systemName: targeted ? "tray.and.arrow.down.fill" : "tray.and.arrow.down")
+                .font(.system(size: 46, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            Text(targeted ? "Release to compress" : "Drop files to compress")
+                .font(.title2.weight(.semibold))
+                .padding(.top, 16)
+            Text("Images, PDFs, videos and audio")
+                .foregroundStyle(.secondary)
+                .padding(.top, 6)
+            Button("Choose Files…", action: choose)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .padding(.top, 22)
         }
-        .buttonStyle(PlainButtonStyle())
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: choose)
     }
 }

@@ -1,373 +1,193 @@
-import Foundation
-import UniformTypeIdentifiers
 import SwiftUI
 
-struct FileProcessingState: Identifiable {
-    let id: UUID
-    let url: URL
-    let originalFileName: String
-    var progress: Double
-    var result: FileProcessor.ProcessingResult?
-    var isProcessing: Bool
-    var error: Error?
-    
-    // Add this computed property
-    var displayFileName: String {
-        // If the filename contains UUID prefix, remove it
-        let filename = url.lastPathComponent
-        if let range = filename.range(of: "_") {
-            return String(filename[range.upperBound...])
-        }
-        return originalFileName
-    }
-    
-    init(url: URL) {
-        self.id = UUID()
-        self.url = url
-        self.originalFileName = url.lastPathComponent
-        self.progress = 0
-        self.result = nil
-        self.isProcessing = false
-        self.error = nil
-    }
-}
+struct BatchHeader: View {
+    let summary: BatchSummary
 
-@MainActor
-class MultiFileProcessor: ObservableObject {
-    @Published private(set) var files: [FileProcessingState] = []
-    @Published private(set) var isProcessingMultiple = false
-    private var processingTasks: [UUID: Task<Void, Never>] = [:]
-    
-    func addFiles(_ urls: [URL]) {
-        let newFiles = urls.map { FileProcessingState(url: $0) }
-        files.append(contentsOf: newFiles)
-        
-        // Process each new file individually
-        for file in newFiles {
-            processFile(with: file.id)
-        }
-    }
-    
-    func removeFile(at index: Int) {
-        guard index < files.count else { return }
-        let fileId = files[index].id
-        processingTasks[fileId]?.cancel()
-        processingTasks.removeValue(forKey: fileId)
-        files.remove(at: index)
-    }
-    
-    func clearFiles() {
-        // Cancel all ongoing processing tasks
-        for task in processingTasks.values {
-            task.cancel()
-        }
-        processingTasks.removeAll()
-        files.removeAll()
-    }
-    
-    private func processFile(with id: UUID) {
-        let task = Task {
-            await processFileInternal(with: id)
-        }
-        processingTasks[id] = task
-    }
-    
-    func saveAllFilesToFolder() async {
-        let panel = NSOpenPanel()
-        panel.canCreateDirectories = true
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.message = "Choose where to save all compressed files"
-        panel.prompt = "Select Folder"
-        
-        guard let window = NSApp.windows.first else { return }
-        let response = await panel.beginSheetModal(for: window)
-        
-        if response == .OK, let folderURL = panel.url {
-            for file in files {
-                if let result = file.result {
-                    do {
-                        // Use the original filename instead of the result filename
-                        let originalURL = URL(fileURLWithPath: file.originalFileName)
-                        let filenameWithoutExt = originalURL.deletingPathExtension().lastPathComponent
-                        let fileExtension = originalURL.pathExtension
-                        let newFileName = "\(filenameWithoutExt)_compressed.\(fileExtension)"
-                        let destinationURL = folderURL.appendingPathComponent(newFileName)
-                        
-                        try FileManager.default.copyItem(at: result.compressedURL, to: destinationURL)
-                    } catch {
-                        print("Failed to save file \(file.originalFileName): \(error.localizedDescription)")
-                    }
-                }
-            }
-        }
-    }
-    
-    private func processFileInternal(with id: UUID) async {
-        guard let index = files.firstIndex(where: { $0.id == id }) else { return }
-        guard index < files.count else { return }
-        
-        let processor = FileProcessor()
-        
-        // Update the processing state
-        files[index].isProcessing = true
-        
-        do {
-            let settings = CompressionSettings(
-                quality: 0.7,
-                pngCompressionLevel: 6,
-                preserveMetadata: true,
-                optimizeForWeb: true
-            )
-            
-            try await processor.processFile(url: files[index].url, settings: settings)
-            
-            guard index < files.count, files[index].id == id else { return }
-            
-            if let processingResult = processor.processingResult {
-                files[index].result = processingResult
-                files[index].isProcessing = false
-            }
-        } catch {
-            guard index < files.count, files[index].id == id else { return }
-            files[index].error = error
-            files[index].isProcessing = false
-        }
-        
-        // Clean up the task
-        processingTasks.removeValue(forKey: id)
-    }
-    
-    func saveCompressedFile(url: URL, originalName: String) async {
-        let panel = NSSavePanel()
-        panel.canCreateDirectories = true
-        panel.showsTagField = false
-        
-        // Use originalName directly instead of extracting from URL
-        let originalURL = URL(fileURLWithPath: originalName)
-        let filenameWithoutExt = originalURL.deletingPathExtension().lastPathComponent
-        let fileExtension = originalURL.pathExtension
-        panel.nameFieldStringValue = "\(filenameWithoutExt)_compressed.\(fileExtension)"
-        
-        panel.allowedContentTypes = [UTType(filenameExtension: url.pathExtension)].compactMap { $0 }
-        panel.message = "Choose where to save the compressed file"
-        
-        guard let window = NSApp.windows.first else { return }
-        
-        let response = await panel.beginSheetModal(for: window)
-        
-        if response == .OK, let saveURL = panel.url {
-            do {
-                // Check if file exists
-                if FileManager.default.fileExists(atPath: saveURL.path) {
-                    try FileManager.default.removeItem(at: saveURL)
-                }
-                
-                try FileManager.default.copyItem(at: url, to: saveURL)
-            } catch {
-                print("Failed to save file: \(error.localizedDescription)")
-            }
-        }
-    }
-    
-    func downloadAllFiles() async {
-        for file in files {
-            if let result = file.result {
-                await saveCompressedFile(url: result.compressedURL, originalName: file.originalFileName)
-            }
-        }
-    }
-}
-
-struct MultiFileView: View {
-    @ObservedObject var processor: MultiFileProcessor
-    @Binding var shouldResize: Bool
-    @Binding var maxDimension: String
-    let supportedTypes: [UTType]
-    @State private var hoveredFileID: UUID?
-    
-    init(processor: MultiFileProcessor, shouldResize: Binding<Bool>, maxDimension: Binding<String>, supportedTypes: [UTType]) {
-        self._processor = ObservedObject(wrappedValue: processor)
-        self._shouldResize = shouldResize
-        self._maxDimension = maxDimension
-        self.supportedTypes = supportedTypes
-    }
-    
     var body: some View {
-        VStack(spacing: 20) {
-            // Header section with ButtonGroup
-            HStack {
-                Text("Files")
-                    .font(.title2)
-                    .fontWeight(.semibold)
-                
-                Spacer()
-                
-                if !processor.files.isEmpty {
-                    ButtonGroup(buttons: [
-                        (
-                            title: "Save All",
-                            icon: "folder.fill.badge.plus",
-                            action: {
-                                Task {
-                                    await processor.saveAllFilesToFolder()
-                                }
-                            }
-                        ),
-                        (
-                            title: "Clear All",
-                            icon: "trash.fill",
-                            action: {
-                                processor.clearFiles()
-                            }
-                        )
-                    ])
-                }
+        HStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(summary.title)
+                    .font(.title.weight(.semibold))
+                    .monospacedDigit()
+                Text(summary.detail)
+                    .foregroundStyle(.secondary)
             }
-            .padding(.horizontal)
-            
-            // File list
-            VStack(spacing: 0) { // Wrapper for consistent padding
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(Array(processor.files.enumerated()), id: \.element.id) { index, file in
-                            FileRow(
-                                file: file,
-                                isHovered: hoveredFileID == file.id,
-                                onSave: {
-                                    if let result = file.result {
-                                        Task {
-                                            await processor.saveCompressedFile(
-                                                url: result.compressedURL,
-                                                originalName: file.originalFileName
-                                            )
-                                        }
-                                    }
-                                },
-                                onRemove: {
-                                    processor.removeFile(at: index)
-                                }
-                            )
-                            .onHover { isHovered in
-                                hoveredFileID = isHovered ? file.id : nil
-                            }
-                        }
-                    }
-                    .padding(.horizontal)
-                    .padding(.vertical) // Add vertical padding inside scroll view
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            if summary.completed < summary.count {
+                ProgressView(value: Double(summary.completed), total: Double(summary.count))
+                    .frame(width: 132)
+                    .accessibilityLabel("Files finished")
+            } else if summary.smaller > 0 {
+                VStack(alignment: .leading, spacing: 5) {
+                    measure("Original", summary.sizes.input, fraction: 1, color: .secondary)
+                    measure("Copies", summary.sizes.output, fraction: summary.sizes.fraction, color: .accentColor)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Smaller copies, from \(SizeComparison.format(summary.sizes.input)) to \(SizeComparison.format(summary.sizes.output))")
+                .help("Measured sizes of smaller copies only")
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
         }
-        .padding()
+        .padding(.horizontal, 22)
+        .padding(.vertical, 20)
+    }
+
+    private func measure(_ label: String, _ bytes: Int64, fraction: Double, color: Color) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(width: 48, alignment: .leading)
+            Capsule()
+                .fill(color)
+                .frame(width: max(2, 76 * CGFloat(fraction)), height: 6)
+                .frame(width: 76, alignment: .leading)
+            Text(SizeComparison.format(bytes))
+                .font(.callout.monospacedDigit())
+                .frame(minWidth: 68, alignment: .trailing)
+        }
     }
 }
 
 struct FileRow: View {
-    let file: FileProcessingState
-    let isHovered: Bool
-    let onSave: () -> Void
-    let onRemove: () -> Void
-    
+    let item: BatchItem
+    let save: () -> Void
+    let retry: () -> Void
+    let remove: () -> Void
+
     var body: some View {
-        HStack(spacing: 16) {
-            // File icon with extension badge
-            ZStack(alignment: .bottomTrailing) {
-                getFileIcon(for: file.url.pathExtension.lowercased())
-                    .font(.system(size: 28))
-                
-                Text(file.url.pathExtension.uppercased())
-                    .font(.system(size: 8, weight: .bold))
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 2)
-                    .background(.ultraThinMaterial)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-            }
-            
-            // File info
+        HStack(spacing: 12) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: item.input.url.path))
+                .resizable()
+                .frame(width: 30, height: 30)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(file.displayFileName)
-                    .font(.headline)
+                Text(item.input.name)
+                    .font(.body.weight(.medium))
                     .lineLimit(1)
-                
-                Group {
-                    if let result = file.result {
-                        Label(
-                            "Reduced by \(result.savedPercentage)%",
-                            systemImage: "arrow.down.circle.fill"
-                        )
-                        .foregroundStyle(.green)
-                    } else if let error = file.error {
-                        Label(
-                            error.localizedDescription,
-                            systemImage: "exclamationmark.circle.fill"
-                        )
-                        .foregroundStyle(.red)
-                    } else if file.isProcessing {
-                        Label(
-                            "Processing...",
-                            systemImage: "arrow.triangle.2.circlepath"
-                        )
-                        .foregroundStyle(.blue)
-                    }
+                    .truncationMode(.middle)
+                    .help(item.input.name)
+                status
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                if let error = item.saveError {
+                    Text("Save failed · \(error)").font(.callout).foregroundStyle(.red)
                 }
-                .font(.subheadline)
             }
-            
-            Spacer()
-            
-            // Actions
-            HStack(spacing: 12) {
-                if file.isProcessing {
-                    ProgressView()
-                        .controlSize(.small)
-                } else if let _ = file.result {
-                    Button(action: onSave) {
-                        Label("Download", systemImage: "square.and.arrow.down.fill")
-                    }
-                    .buttonStyle(GlassButtonStyle())
-                }
-                
-                Button(action: onRemove) {
-                    Image(systemName: "trash.fill")
-                        .foregroundStyle(.red.opacity(0.8))
-                }
-                .buttonStyle(PlainButtonStyle())
-            }
-            .opacity(isHovered ? 1 : 0.7)
-        }
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(isHovered ? Color(NSColor.controlBackgroundColor).opacity(0.7) : Color.clear)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color.primary.opacity(0.1), lineWidth: 1)
-                )
-        )
-        .contentShape(Rectangle())
-    }
-    
-    @ViewBuilder
-    private func getFileIcon(for extension: String) -> some View {
-        switch `extension` {
-        case "jpg", "jpeg", "png", "heic", "webp":
-            Image(systemName: "photo.fill")
-                .foregroundStyle(.blue)
-        case "mp4", "mov", "avi":
-            Image(systemName: "video.fill")
-                .foregroundStyle(.purple)
-        case "mp3", "wav", "aiff":
-            Image(systemName: "music.note")
-                .foregroundStyle(.pink)
-        case "pdf":
-            Image(systemName: "doc.fill")
-                .foregroundStyle(.red)
-        default:
-            Image(systemName: "doc.fill")
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            action
+            Button("Remove \(item.input.name)", systemImage: "xmark", action: remove)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
+                .help("Remove from list")
         }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 13)
+    }
+
+    @ViewBuilder private var status: some View {
+        switch item.phase {
+        case .queued:
+            Text("\(SizeComparison.format(item.input.bytes)) · Waiting")
+        case let .running(progress, estimate):
+            if let estimate {
+                let comparison = SizeComparison(input: item.input.bytes, output: estimate)
+                Text("Estimated · \(comparison.sizes) · \(comparison.change)")
+            } else {
+                Text("\(SizeComparison.format(item.input.bytes)) · Compressing…")
+            }
+            if progress > 0 {
+                ProgressView(value: min(progress, 1))
+                    .controlSize(.small)
+                    .accessibilityLabel("Compression progress")
+            }
+        case let .failed(message):
+            Label(message, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.red)
+        case let .finished(output):
+            let type = output.file.url.pathExtension.uppercased()
+            Text("\(output.sizes.sizes) · \(type)")
+        }
+    }
+
+    @ViewBuilder private var action: some View {
+        switch item.phase {
+        case .queued:
+            EmptyView()
+        case let .running(progress, _):
+            if progress > 0 {
+                Text(min(progress, 1), format: .percent.precision(.fractionLength(0)))
+                    .monospacedDigit()
+            } else {
+                ProgressView().controlSize(.small).accessibilityLabel("Compressing")
+            }
+        case .failed:
+            Button("Retry", action: retry)
+                .accessibilityLabel("Retry \(item.input.name)")
+        case let .finished(output):
+            Text(output.sizes.change)
+                .font(.callout.weight(.medium))
+                .monospacedDigit()
+                .foregroundStyle(item.isSmaller ? Color.primary : Color.secondary)
+                .help(item.isSmaller ? "Measured size change" : "Skipped when saving smaller copies")
+            if let url = item.savedURL {
+                Button("Show in Finder", systemImage: "magnifyingglass") {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+                .labelStyle(.iconOnly)
+                .help("Saved as \(url.lastPathComponent) · Show in Finder")
+                .accessibilityLabel("Show \(url.lastPathComponent) in Finder")
+                .contextMenu { Button("Save Another Copy…", action: save) }
+            } else {
+                Button("Save Copy…", systemImage: "square.and.arrow.down", action: save)
+                    .labelStyle(.iconOnly)
+                    .help("Save a copy…")
+                    .accessibilityLabel("Save a copy of \(item.input.name)")
+            }
+        }
+    }
+}
+
+struct BatchFooter: View {
+    let summary: BatchSummary
+    let options: CompressionOptions
+    let importing: Bool
+    let exporting: Bool
+    let edit: () -> Void
+    let save: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: edit) {
+                Label("Options · \(options.summary)", systemImage: "slider.horizontal.3")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Compression options, \(options.summary)")
+            .help("Adjust JPEG quality and resize images and videos")
+            Spacer()
+            if exporting || importing {
+                ProgressView().controlSize(.small)
+                Text(exporting ? "Saving copies…" : "Adding files…")
+            } else if summary.count == 0 {
+                Label("Files stay on this Mac", systemImage: "lock")
+                    .foregroundStyle(.secondary)
+            } else if summary.completed < summary.count {
+                Text("Drop more files to add").foregroundStyle(.secondary)
+            } else if !summary.pending.isEmpty {
+                Button(summary.pending.count == 1 ? "Save 1 Copy…" : "Save \(summary.pending.count) Copies…", action: save)
+                    .keyboardShortcut("s")
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .help("Save smaller copies only (⌘S)")
+            } else if summary.smaller > 0 {
+                Label("Smaller copies saved", systemImage: "checkmark")
+            } else {
+                Text("Originals unchanged").foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 22)
+        .frame(height: 60)
     }
 }

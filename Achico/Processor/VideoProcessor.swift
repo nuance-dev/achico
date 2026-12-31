@@ -1,162 +1,66 @@
-import Foundation
 import AVFoundation
+import Foundation
 
-@available(macOS 12.0, *)
-actor VideoProcessor {
-    enum VideoError: LocalizedError {
-        case exportFailed
-        case invalidInput
-        case compressionFailed
-        
-        var errorDescription: String? {
-            switch self {
-            case .exportFailed: return "Failed to export video"
-            case .invalidInput: return "Invalid input video"
-            case .compressionFailed: return "Video compression failed"
-            }
-        }
-    }
-    
-    struct VideoCompressionSettings: Sendable {
-        let quality: Float
-        let maxWidth: Int?
-        let bitrateMultiplier: Float
-        let frameRate: Int?
-        let audioEnabled: Bool
-        
-        init(
-            quality: Float = 0.7,
-            maxWidth: Int? = nil,
-            bitrateMultiplier: Float = 0.7,
-            frameRate: Int? = 30,
-            audioEnabled: Bool = true
-        ) {
-            self.quality = quality
-            self.maxWidth = maxWidth
-            self.bitrateMultiplier = bitrateMultiplier
-            self.frameRate = frameRate
-            self.audioEnabled = audioEnabled
-        }
-    }
-    
-    func compressVideo(
-        inputURL: URL,
-        outputURL: URL,
-        settings: VideoCompressionSettings,
-        progressHandler: @Sendable @escaping (Float) -> Void
+enum VideoProcessor {
+    static func compress(
+        _ url: URL, to output: URL, longestEdge: CGFloat?, update: @escaping CompressionBatch.Update
     ) async throws {
-        let asset = AVAsset(url: inputURL)
-        
-        // Get video track
-        guard let videoTrack = try? await asset.loadTracks(withMediaType: .video).first else {
-            throw VideoError.invalidInput
-        }
-        
-        // Get original dimensions and apply size limit if needed
-        let originalSize = try await videoTrack.load(.naturalSize)
-        var targetSize = originalSize
-        
-        if let maxWidth = settings.maxWidth {
-            let scale = Float(maxWidth) / Float(originalSize.width)
-            if scale < 1.0 {
-                targetSize = CGSize(
-                    width: CGFloat(maxWidth),
-                    height: CGFloat(Float(originalSize.height) * scale)
-                )
-            }
-        }
-        
-        // Get original frame rate
-        let nominalFrameRate = try await videoTrack.load(.nominalFrameRate)
-        let targetFrameRate = Float(settings.frameRate ?? Int(nominalFrameRate))
-        
-        // Create export session
-        guard let exportSession = AVAssetExportSession(
-            asset: asset,
-            presetName: AVAssetExportPresetHighestQuality
-        ) else {
-            throw VideoError.exportFailed
-        }
-        
-        // Calculate bitrate
-        let originalBitrate = try await estimateBitrate(for: videoTrack)
-        let targetBitrate = Int(Float(originalBitrate) * settings.bitrateMultiplier)
-        
-        // Configure compression
-        let compressionProperties: [String: Any] = [
-            AVVideoAverageBitRateKey: targetBitrate,
-            AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-            AVVideoH264EntropyModeKey: AVVideoH264EntropyModeCABAC
-        ]
-        
-        // Video settings
-        let videoSettings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: Int(targetSize.width),
-            AVVideoHeightKey: Int(targetSize.height),
-            AVVideoCompressionPropertiesKey: compressionProperties
-        ]
-        
-        // Create and configure video composition
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first,
+              let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality)
+        else { throw CompressionError.videoProcessingFailed }
+
+        let size = try await track.load(.naturalSize)
+        let transform = try await track.load(.preferredTransform)
+        let bounds = CGRect(origin: .zero, size: size).applying(transform)
+        guard bounds.width > 0, bounds.height > 0 else { throw CompressionError.invalidInput }
+        let edge = max(bounds.width, bounds.height)
+        let scale = min(1, (longestEdge ?? edge) / edge)
         let composition = AVMutableVideoComposition()
-        composition.renderSize = targetSize
-        composition.frameDuration = CMTime(value: 1, timescale: CMTimeScale(targetFrameRate))
-        
-        let instruction = AVMutableVideoCompositionInstruction()
-        instruction.timeRange = CMTimeRange(
-            start: .zero,
-            duration: try await asset.load(.duration)
+        // H.264 needs even dimensions. Measure after rotation for portrait videos.
+        composition.renderSize = CGSize(
+            width: max(2, floor(bounds.width * scale / 2) * 2),
+            height: max(2, floor(bounds.height * scale / 2) * 2)
         )
-        
-        let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
-        
-        // Calculate transform for proper resizing
-        let originalTransform = try await videoTrack.load(.preferredTransform)
-        var finalTransform = originalTransform
-        
-        let scaleX = targetSize.width / originalSize.width
-        let scaleY = targetSize.height / originalSize.height
-        
-        // Apply scaling transform
-        finalTransform = finalTransform.concatenating(CGAffineTransform(scaleX: scaleX, y: scaleY))
-        
-        layerInstruction.setTransform(finalTransform, at: .zero)
-        instruction.layerInstructions = [layerInstruction]
+        composition.frameDuration = CMTime(value: 1, timescale: 30)
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
+        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+        let scaled = transform
+            .concatenating(CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
+            .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+        layer.setTransform(scaled, at: .zero)
+        instruction.layerInstructions = [layer]
         composition.instructions = [instruction]
-        
-        // Configure export session
-        exportSession.videoComposition = composition
-        exportSession.outputURL = outputURL
-        exportSession.outputFileType = .mp4
-        
-        // Use Task for progress monitoring
-        let progressTask = Task { @MainActor in
-            repeat {
-                progressHandler(exportSession.progress)
-                try await Task.sleep(nanoseconds: 100_000_000) // 0.1 second
-            } while exportSession.status == .exporting
-        }
-        
-        // Start export and wait for completion
-        try await withCheckedThrowingContinuation { continuation in
-            exportSession.exportAsynchronously {
-                progressTask.cancel() // Stop progress monitoring
-                switch exportSession.status {
-                case .completed:
-                    continuation.resume()
-                case .failed:
-                    let error = exportSession.error ?? VideoError.exportFailed
-                    continuation.resume(throwing: error)
-                default:
-                    continuation.resume(throwing: VideoError.compressionFailed)
-                }
+        session.videoComposition = composition
+        session.outputURL = output
+        session.outputFileType = .mp4
+        try await session.compress(update: update)
+    }
+}
+
+extension AVAssetExportSession {
+    func compress(update: @escaping CompressionBatch.Update) async throws {
+        let length = try? await estimatedOutputFileLengthInBytes
+        let estimate = length.flatMap { $0 > 0 ? $0 : nil }
+        try Task.checkCancellation()
+        let monitor = Task {
+            while !Task.isCancelled {
+                await update(Double(progress), estimate)
+                try await Task.sleep(for: .milliseconds(150))
             }
         }
-    }
-    
-    private func estimateBitrate(for videoTrack: AVAssetTrack) async throws -> Int {
-        let duration = try await videoTrack.load(.timeRange).duration.seconds
-        let size = try await videoTrack.load(.totalSampleDataLength)
-        return Int(Double(size) * 8 / duration) // bits per second
+        defer { monitor.cancel() }
+        if #available(macOS 15, *), let outputURL, let outputFileType {
+            try await export(to: outputURL, as: outputFileType)
+        } else {
+            await withTaskCancellationHandler {
+                await export()
+            } onCancel: {
+                self.cancelExport()
+            }
+            if let error { throw error }
+            guard status == .completed else { throw CompressionError.compressionFailed }
+        }
     }
 }

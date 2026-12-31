@@ -11,9 +11,7 @@ struct AchicoApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .frame(minWidth: 400, minHeight: 500)
                 .preferredColorScheme(isDarkMode ? .dark : .light)
-                .background(WindowAccessor())
                 .environmentObject(menuBarController)
                 .sheet(isPresented: $showingUpdateSheet) {
                     MenuBarView(updater: menuBarController.updater)
@@ -29,7 +27,7 @@ struct AchicoApp: App {
                     }
                 }
         }
-        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 620, height: 510)
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates...") {
