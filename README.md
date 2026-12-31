@@ -1,5 +1,7 @@
 # Achico - A Free MacOS Native File Compression App
 
+> New: [**Anyfile**](https://github.com/nuance-dev/anyfile) opens any file, on Mac, Windows, Linux and in the [browser](https://nuance-dev.github.io/anyfile/desk/). Free and open source.
+
 A lightweight, native macOS app that intelligently compresses files while maintaining quality. Support for PDF, images, videos, and more! Simple, fast, and efficient!
 
 ![image](https://github.com/user-attachments/assets/4e10b8a7-decc-4e0b-8b56-f88198e75ec9)
